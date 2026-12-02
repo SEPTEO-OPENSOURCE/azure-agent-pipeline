@@ -37,6 +37,10 @@ data:
     backend buildkit_backends
       # Répartit vers le démon qui a le moins de connexions TCP actives
       balance leastconn
+      # Persistance par IP source : le premier appel d'un agent est réparti en leastconn,
+      # les suivants (10 min) vont sur le même démon pour réutiliser son cache.
+      stick-table type ip size 1k expire 10m
+      stick on src
       option tcp-check
       server-template bk {{ .Values.buildkit.lb.serverSlots }} {{ printf "buildkitd-headless.%s.svc.cluster.local" .Release.Namespace }}:6942 resolvers k8s resolve-prefer ipv4 init-addr none check inter 5s fall 3 rise 2{{ if gt (int .Values.buildkit.lb.maxBuildsPerDaemon) 0 }} maxconn {{ .Values.buildkit.lb.maxBuildsPerDaemon }}{{ end }}
 {{- end }}

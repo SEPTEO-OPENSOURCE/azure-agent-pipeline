@@ -66,6 +66,25 @@ buildkit:
     enabled: false
     # Le pod passe NotReady quand il reste moins de `margin` clés avant maxkeys
     margin: 5
+  # Politique de garbage collection du cache BuildKit (ConfigMap buildkitd-config).
+  # BuildKit lit « GB » comme des Gio : 300GB s'affiche 322 Go dans `buildctl debug workers -v`.
+  # Les seuils *FreeSpace portent sur l'espace libre du disque du nœud, partagé avec les autres pods.
+  gc:
+    # Règle 0 : contexte local (--local), cache mounts (RUN --mount=type=cache) et checkouts git
+    sources:
+      keepDuration: 48h
+      maxUsedSpace: 512MB
+    # Cache utilisé depuis moins de keepDuration : protégé (sauf filet de sécurité)
+    keepDuration: 1h
+    # Plancher : le GC ne descend jamais sous cette taille de cache
+    reservedSpace: 10GB
+    # Plafond de l'empreinte BuildKit sur le nœud
+    maxUsedSpace: 40GB
+    # Seuil normal : sous cet espace libre, purge du cache ancien uniquement
+    minFreeSpace: 300GB
+    # Filet de sécurité : sous cet espace libre, purge de tout le cache (rester au-dessus
+    # du seuil d'éviction kubelet, ~10 % du disque)
+    safetyMinFreeSpace: 200GB
   # Routeur TCP HAProxy (leastconn). Désactivé par défaut.
   # Si enabled: true, les pipelines DOIVENT utiliser tcp://buildkit-lb:6942
   # (et non plus tcp://buildkitd:6942).

@@ -1,0 +1,30 @@
+{{- if .Values.buildkit.enabled }}
+{{- /* Politique de GC BuildKit : sans ce fichier, les seuils sont calculés sur le disque du nœud */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: buildkitd-config
+  labels:
+    app: buildkitd
+data:
+  buildkitd.toml: |
+    [worker.oci]
+      gc = true
+      # Règle 0 : contexte local, cache mounts et checkouts git
+      [[worker.oci.gcpolicy]]
+        filters = ["type==source.local", "type==exec.cachemount", "type==source.git.checkout"]
+        keepDuration = "{{ .Values.buildkit.gc.sources.keepDuration }}"
+        maxUsedSpace = "{{ .Values.buildkit.gc.sources.maxUsedSpace }}"
+      # Règle 1 : purge normale, le cache utilisé depuis moins de keepDuration est conservé
+      [[worker.oci.gcpolicy]]
+        keepDuration = "{{ .Values.buildkit.gc.keepDuration }}"
+        reservedSpace = "{{ .Values.buildkit.gc.reservedSpace }}"
+        maxUsedSpace = "{{ .Values.buildkit.gc.maxUsedSpace }}"
+        minFreeSpace = "{{ .Values.buildkit.gc.minFreeSpace }}"
+      # Règle 2 : filet de sécurité, purge tout le cache jusqu'à reservedSpace
+      [[worker.oci.gcpolicy]]
+        all = true
+        reservedSpace = "{{ .Values.buildkit.gc.reservedSpace }}"
+        maxUsedSpace = "{{ .Values.buildkit.gc.maxUsedSpace }}"
+        minFreeSpace = "{{ .Values.buildkit.gc.safetyMinFreeSpace }}"
+{{- end }}

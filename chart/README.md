@@ -6,7 +6,7 @@
 
 Maintenu par l'équipe **Intégration & Innovation** de [Septeo](https://www.septeo.com)
 
-![Helm chart](https://img.shields.io/badge/chart-3.2.0-0F1689?logo=helm&logoColor=white)
+![Helm chart](https://img.shields.io/badge/chart-3.3.0-0F1689?logo=helm&logoColor=white)
 ![Agent Azure DevOps](https://img.shields.io/badge/agent-5.280.0-0078D7?logo=azuredevops&logoColor=white)
 ![BuildKit](https://img.shields.io/badge/BuildKit-0.34.0-2496ED?logo=docker&logoColor=white)
 ![HAProxy LB](https://img.shields.io/badge/BuildKit%20LB-opt--in%20leastconn-orange?logo=haproxy&logoColor=white)
@@ -70,6 +70,7 @@ flowchart LR
 
 | Chart | Image de l'agent | Agent Azure DevOps | Client BuildKit | LB BuildKit |
 |-------|------------------|--------------------|-----------------|-------------|
+| **3.3.0** | `registry.septeo.fr/septeo-ado/azure-agent:v1.0` | **5.280.0** | **0.34.0** | Optionnel (HAProxy leastconn + file d'attente + persistance par agent, **off** par défaut) |
 | **3.2.0** | `registry.septeo.fr/septeo-ado/azure-agent:v1.0` | **5.280.0** | **0.34.0** | Optionnel (HAProxy leastconn + file d'attente, **off** par défaut) |
 | **3.1.0** | `registry.septeo.fr/septeo-ado/azure-agent:v1.0` | **5.280.0** | **0.34.0** | Optionnel (HAProxy leastconn, **off** par défaut) |
 | **3.0.0** | `registry.septeo.fr/septeo-ado/azure-agent:v1.0` | **5.280.0** | **0.34.0** | — |
@@ -89,6 +90,29 @@ flowchart LR
 Les sources de l'image sont dans le dépôt [SEPTEO-OPENSOURCE/azure-devops-agent-on-kubernetes](https://github.com/SEPTEO-OPENSOURCE/azure-devops-agent-on-kubernetes).
 
 ## Nouveautés
+
+### 3.3.0 — décembre 2026
+
+**Cache BuildKit conservé entre les appels `buildctl` d'un même run.**
+
+> **Warning — politique de GC explicite**
+>
+> - Le chart fournit maintenant un `buildkitd.toml` (ConfigMap `buildkitd-config`, valeurs `buildkit.gc.*`). Sans lui, BuildKit calculait ses seuils sur le disque du nœud (`minFreeSpace` = 20 %) et, sur un nœud chargé, pouvait purger le cache tout juste créé entre deux appels d'un même run.
+> - Les valeurs par défaut sont dimensionnées pour des nœuds d'environ 1,5 To : `minFreeSpace: 300GB`, `safetyMinFreeSpace: 200GB`, `maxUsedSpace: 40GB`. **Les adapter** à la taille des disques de vos nœuds.
+> - `buildctl prune --keep-storage` dans les pipelines n'est plus utile : il supprime du cache mais ne protège jamais le cache récent.
+
+- **GC BuildKit** : trois règles. Règle 0 : contexte local, cache mounts et checkouts git, limités à `buildkit.gc.sources.maxUsedSpace` (`512MB`). Règle 1 : sous `minFreeSpace`, purge du cache non utilisé depuis `keepDuration` (`1h`). Règle 2 : sous `safetyMinFreeSpace`, purge de tout le cache jusqu'à `reservedSpace` (`10GB`). BuildKit lit « GB » comme des Gio. Le pod `buildkitd` redémarre quand la configuration change (annotation `checksum/config`).
+- **HAProxy** (`buildkit.lb.enabled: true`) : persistance par IP source (`stick on src`, 10 min). Le premier appel d'un agent est réparti en leastconn, les suivants vont sur le même démon et réutilisent son cache. La persistance ne réserve pas le démon : les autres agents restent répartis en leastconn.
+
+> **Warning — builds parallèles depuis un même agent**
+>
+> Les builds lancés en parallèle par un même agent vont désormais sur le **même** démon. Avec `buildkit.lb.maxBuildsPerDaemon: 1`, ils s'exécutent l'un après l'autre (le second attend dans la file, au plus `queueTimeout`). Relever `maxBuildsPerDaemon` si ces builds doivent rester parallèles.
+
+Vérification après déploiement :
+
+```bash
+buildctl --addr tcp://buildkit-lb:6942 debug workers -v   # trois règles GC, « Keep duration: 1h0m0s »
+```
 
 ### 3.2.0 — octobre 2026
 
@@ -407,6 +431,13 @@ Renseigner **soit** `agent.pat`, **soit** `agent.patSecret`.
 | `buildkit.resources` | Requests / limits de chaque pod `buildkitd` | requests `100m` / `128Mi`, limits `2` / `5120Mi` |
 | `buildkit.keyringProbe.enabled` | Readiness aussi sur le quota de clés keyring de l'UID 1000 (si tous les démons sont retirés, les builds échouent au lieu d'attendre) | `false` |
 | `buildkit.keyringProbe.margin` | Clés restantes avant `maxkeys` sous lesquelles le pod passe NotReady | `5` |
+| `buildkit.gc.sources.keepDuration` | Règle 0 (contexte local, cache mounts, checkouts git) : durée de conservation | `48h` |
+| `buildkit.gc.sources.maxUsedSpace` | Règle 0 : taille max de ce cache | `512MB` |
+| `buildkit.gc.keepDuration` | Cache utilisé depuis moins de cette durée : protégé par la règle 1 | `1h` |
+| `buildkit.gc.reservedSpace` | Plancher du cache, jamais purgé | `10GB` |
+| `buildkit.gc.maxUsedSpace` | Plafond du cache BuildKit par démon | `40GB` |
+| `buildkit.gc.minFreeSpace` | Espace libre du nœud sous lequel le cache ancien est purgé | `300GB` |
+| `buildkit.gc.safetyMinFreeSpace` | Espace libre du nœud sous lequel tout le cache est purgé (au-dessus du seuil d'éviction kubelet) | `200GB` |
 | `buildkit.lb.enabled` | Déployer HAProxy leastconn (**opt-in** ; implique `tcp://buildkit-lb:6942`) | `false` |
 | `buildkit.lb.replicaCount` | Réplicas du routeur | `1` |
 | `buildkit.lb.serverSlots` | Emplacements backends HAProxy (≥ `replicaCount`) | `10` |

@@ -16,6 +16,7 @@ spec:
         app: buildkitd
       annotations:
         container.apparmor.security.beta.kubernetes.io/buildkitd: unconfined
+        checksum/config: {{ include (print $.Template.BasePath "/buildkit-config.yaml") . | sha256sum }}
     # see buildkit/docs/rootless.md for caveats of rootless mode
     spec:
       securityContext:
@@ -31,6 +32,8 @@ spec:
             - --addr
             - tcp://0.0.0.0:6942
             - --oci-worker-no-process-sandbox
+            - --config
+            - /etc/buildkit-config/buildkitd.toml
           # Retire le pod du Service si buildkitd ne répond pas. Avec keyringProbe.enabled, aussi si le quota
           # de clés du keyring noyau de l'UID 1000 (qnkeys/maxkeys, partagé par le nœud) est presque atteint :
           # si tous les pods sont retirés, HAProxy refuse les nouveaux builds au lieu de les mettre en file.
@@ -79,7 +82,13 @@ spec:
             # https://github.com/moby/buildkit/issues/879#issuecomment-1240347038
             - mountPath: /home/user/.local/share/buildkit
               name: buildkitd
+            - mountPath: /etc/buildkit-config
+              name: buildkitd-config
+              readOnly: true
       volumes:
         - name: buildkitd
           emptyDir: {}
+        - name: buildkitd-config
+          configMap:
+            name: buildkitd-config
 {{- end }}
